@@ -6,6 +6,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"minecraft-input-guard/internal/config"
+	"minecraft-input-guard/internal/game"
 	"minecraft-input-guard/internal/hotkey"
 )
 
@@ -105,6 +106,21 @@ func MaskStartMenu() {
 		{Type: inputKeyboard, Key: keyboardInput{Key: maskKey, Flags: keyeventfKeyUp, Extra: maskExtra}},
 	}
 	sendInput.Call(uintptr(len(events)), uintptr(unsafe.Pointer(&events[0])), unsafe.Sizeof(events[0]))
+}
+
+// PostSDLKey targets only the captured SDL client. These messages bypass the
+// IME hotkey path without changing Windows' keyboard layout or global key state.
+func PostSDLKey(w game.Window, e hotkey.KeyEvent) error {
+	if !IsSameWindow(w) || !e.Up && Foreground() != w.Handle {
+		return fmt.Errorf("Minecraft window changed")
+	}
+	msg := uint32(0x0100) // WM_KEYDOWN
+	param := uintptr(e.Scan)<<16 | 1
+	if e.Up {
+		msg = 0x0101        // WM_KEYUP
+		param |= 0xC0000000 // previous key state and transition
+	}
+	return PostMessage(w.Handle, msg, uintptr(e.Key), param)
 }
 
 func ReplayKeys(keys []hotkey.KeyEvent) int {

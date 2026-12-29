@@ -1,6 +1,9 @@
 package hotkey
 
-import "minecraft-input-guard/internal/game"
+import (
+	"minecraft-input-guard/internal/config"
+	"minecraft-input-guard/internal/game"
+)
 
 type KeyEvent struct {
 	Key, Scan uint16
@@ -72,6 +75,28 @@ func (d *Deferred) Event(event KeyEvent, delay bool) bool {
 }
 
 func (d *Deferred) Pending() bool { return len(d.queue) != 0 }
+
+// Only unmodified keys can wait. Shift+movement in particular must arrive
+// before the physical Shift release, even while the IME is being verified.
+func (d *Deferred) ShouldDelay(ready bool, mods config.Modifiers) bool {
+	return d.target.Handle != 0 && mods == 0 && (!ready || d.Pending())
+}
+
+// Pending downs were plain when intercepted. If Shift arrived since then,
+// continue held movement, but never turn an earlier tap into a shortcut.
+func (d *Deferred) CanReplay(key uint16, mods config.Modifiers) bool {
+	if mods == 0 {
+		return true
+	}
+	if mods != config.Shift || d.keys[key] != replaying {
+		return false
+	}
+	switch key {
+	case 'W', 'A', 'S', 'D':
+		return true
+	}
+	return false
+}
 
 // Flush is called only while the captured game window is ready.
 func (d *Deferred) Flush(replay func(game.Window, []KeyEvent) int) {

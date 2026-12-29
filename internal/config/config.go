@@ -25,12 +25,16 @@ type Chord struct {
 type Options struct {
 	IME            bool
 	UseLocalLayout bool
+	SDLShiftFix    bool
+	InventoryKey   uint8
 	Blocked        []Chord
 }
 
 type fileOptions struct {
 	IME            bool        `json:"ime"`
 	UseLocalLayout bool        `json:"useLocalLayout"`
+	SDLShiftFix    bool        `json:"sdlShiftFix"`
+	InventoryKey   uint8       `json:"inventoryKey"`
 	Blocked        []fileChord `json:"blocked"`
 }
 
@@ -43,6 +47,7 @@ func Load(path string, optional bool) (Options, error) {
 	raw := fileOptions{
 		IME:            true,
 		UseLocalLayout: true,
+		SDLShiftFix:    true,
 		Blocked:        []fileChord{{Key: 0xBE, Modifiers: []string{"Win"}}},
 	}
 	file, err := os.Open(path)
@@ -66,7 +71,13 @@ func Load(path string, optional bool) (Options, error) {
 }
 
 func compile(raw fileOptions) (Options, error) {
-	options := Options{IME: raw.IME, UseLocalLayout: raw.UseLocalLayout}
+	options := Options{
+		IME: raw.IME, UseLocalLayout: raw.UseLocalLayout,
+		SDLShiftFix: raw.SDLShiftFix, InventoryKey: raw.InventoryKey,
+	}
+	if k := raw.InventoryKey; k != 0 && (k < 0x08 || k == 0xFF || isModifier(k)) {
+		return Options{}, fmt.Errorf("inventoryKey must be 0 or a non-modifier keyboard key")
+	}
 	seen := make(map[Chord]bool)
 	for i, rule := range raw.Blocked {
 		if rule.Key < 0x08 || rule.Key == 0xFF || isModifier(rule.Key) {

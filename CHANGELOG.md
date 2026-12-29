@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Keep a rotating local diagnostic log with up to two 1 MiB files.
+- Optionally keep direct input when opening inventory with a configured key.
+
+### Fixed
+
+- Work around Minecraft 26.3 treating Right Shift as an unbound key with some IMEs. Keep Shift movement combinations together and handle Shift+Space in the affected SDL window.
+- Preserve recent menu input modes through quick transitions, verify IME and layout restoration, and stop retrying when the user changes the input mode.
+
 ## [0.1.0] - 2026-11-12
 
 ### Added

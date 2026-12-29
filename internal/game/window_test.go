@@ -20,3 +20,23 @@ func TestMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedsShiftFix(t *testing.T) {
+	for _, tc := range []struct {
+		class, title string
+		want         bool
+	}{
+		{"SDL_app", "Minecraft* 26.3 - 单人游戏", true},
+		{"SDL_app", "Minecraft 26.3", true},
+		{"SDL_app", "Minecraft 26.3.1", true},
+		{"SDL_app", "Minecraft* 26.4", false},
+		{"SDL_app", "Minecraft 26.30", false},
+		{"SDL_app", "Minecraft", false},
+		{"GLFW30", "Minecraft 26.3", false},
+		{"SDL_app", "Other game 26.3", false},
+	} {
+		if NeedsShiftFix(tc.class, tc.title) != tc.want {
+			t.Errorf("unexpected matching for %+v", tc)
+		}
+	}
+}

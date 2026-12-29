@@ -50,6 +50,10 @@ func IsSameWindow(w game.Window) bool {
 	return w.Handle != 0 && w.Thread != 0 && w.PID != 0 && identity(w.Handle) == w
 }
 
+func NeedsShiftFix(w game.Window) bool {
+	return game.NeedsShiftFix(windowString(getClassName, w.Handle), windowString(getWindowText, w.Handle))
+}
+
 func MinecraftWindow(hwnd uintptr) game.Window {
 	w := identity(hwnd)
 	if w.Thread == 0 || w.PID == 0 {

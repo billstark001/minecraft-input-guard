@@ -21,6 +21,8 @@ type fakeInput struct {
 	delay, ignoreLayout    bool
 	changes, closes, opens int
 	modeFailures           int
+	writeFailures, ignored int
+	writes                 int
 }
 
 func (f *fakeInput) Exists(game.Window) bool    { return f.exists }
@@ -48,6 +50,15 @@ func (f *fakeInput) SetLayout(_ game.Window, layout uintptr) error {
 	return nil
 }
 func (f *fakeInput) SetIMEMode(_ game.Window, _, mode uintptr) error {
+	f.writes++
+	if f.writeFailures > 0 {
+		f.writeFailures--
+		return errors.New("IME busy")
+	}
+	if f.ignored > 0 {
+		f.ignored--
+		return nil
+	}
 	f.mode = mode
 	if mode == 0 {
 		f.closes++
@@ -156,5 +167,192 @@ func TestRetryWhenWorldLoadingDelaysIMEQuery(t *testing.T) {
 	g.Observe(gameWindow, game.MouseReleased, now.Add(2*time.Second))
 	if f.mode != 1025 {
 		t.Fatalf("original IME mode was not restored: %+v", f)
+	}
+}
+
+func TestMenuSnapshotBeforeSDLDetachesIME(t *testing.T) {
+	f := &fakeInput{layout: pinyin, mode: 1025, exists: true}
+	g := Guard{Input: f}
+	now := time.Now()
+	g.Observe(gameWindow, game.MouseReleased, now)
+	f.mode = 0 // detached input context
+	capture(&g, now.Add(25*time.Millisecond))
+	if g.ReadyProfile() != pinyin || f.writes != 0 {
+		t.Fatal("did not accept already-direct gameplay input")
+	}
+	g.Observe(gameWindow, game.MouseReleased, now.Add(time.Second))
+	if f.mode != 1025 {
+		t.Fatal("remembered the detached IME instead of the menu mode")
+	}
+	g.Observe(gameWindow, game.MouseReleased, now.Add(time.Second+verifyInterval))
+	f.mode = 0 // user switched to English in the menu
+	g.Observe(gameWindow, game.MouseReleased, now.Add(3*time.Second))
+	capture(&g, now.Add(3100*time.Millisecond))
+	f.mode = 1025 // Shift toggled Pinyin just before opening chat
+	g.Observe(gameWindow, game.MouseReleased, now.Add(4*time.Second))
+	if f.mode != 0 {
+		t.Fatal("lost the user's English preference")
+	}
+}
+
+func TestEmptyMenuDoesNotForceChatIntoEnglish(t *testing.T) {
+	f := &fakeInput{layout: pinyin, exists: true}
+	g := Guard{Input: f}
+	now := time.Now()
+	g.Observe(gameWindow, game.MouseReleased, now)
+	capture(&g, now.Add(25*time.Millisecond))
+	f.mode = 1025 // opening the first text field reattaches a native IME
+	g.Observe(gameWindow, game.MouseReleased, now.Add(time.Second))
+	if f.mode != 1025 || f.writes != 0 {
+		t.Fatal("treated a detached menu as a choice to type in English")
+	}
+}
+
+func TestRestoreReadbackRetriesAndStops(t *testing.T) {
+	f := &fakeInput{layout: pinyin, mode: 1025, exists: true}
+	g := Guard{Input: f}
+	now := time.Now()
+	capture(&g, now)
+	f.modeFailures, f.writeFailures, f.ignored = 1, 1, 1
+	release := now.Add(time.Second)
+	for n := 0; n < 6; n++ {
+		g.Observe(gameWindow, game.MouseReleased, release.Add(time.Duration(n)*100*time.Millisecond))
+	}
+	if f.mode != 1025 || f.opens != 1 || f.writes != 4 || g.change != nil {
+		t.Fatalf("unconfirmed restore: %+v, pending %+v", f, g.change)
+	}
+	f.mode = 0
+	g.Observe(gameWindow, game.MouseReleased, release.Add(time.Second))
+	if f.writes != 4 || f.mode != 0 {
+		t.Fatal("overwrote a manual mode change after confirmation")
+	}
+}
+
+func TestRestoreIsBoundedAndRespectsProfileChanges(t *testing.T) {
+	for _, switchProfile := range []bool{false, true} {
+		f := &fakeInput{layout: pinyin, mode: 1025, exists: true}
+		g := Guard{Input: f}
+		now := time.Now()
+		capture(&g, now)
+		f.ignored = 100
+		for n := 0; n < 40; n++ {
+			if n == 1 && switchProfile {
+				f.layout = japanese
+			}
+			g.Observe(gameWindow, game.MouseReleased, now.Add(time.Second+time.Duration(n)*50*time.Millisecond))
+		}
+		if f.writes > 4 || switchProfile && f.writes != 2 || g.change != nil {
+			t.Fatalf("restore loop failed to stop: %+v", f)
+		}
+	}
+}
+
+func TestManualChangeDuringRestoreWins(t *testing.T) {
+	f := &fakeInput{layout: pinyin, mode: 1025, exists: true}
+	g := Guard{Input: f}
+	now := time.Now()
+	capture(&g, now)
+	g.Observe(gameWindow, game.MouseReleased, now.Add(100*time.Millisecond))
+	f.mode = 0
+	g.MenuSwitch(gameWindow)
+	g.Observe(gameWindow, game.MouseReleased, now.Add(150*time.Millisecond))
+	if f.mode != 0 || f.opens != 1 || g.change != nil {
+		t.Fatalf("overwrote manual switch: %+v", f)
+	}
+}
+
+func TestRecaptureDuringRestoreKeepsOriginalSnapshot(t *testing.T) {
+	f := &fakeInput{layout: pinyin, mode: 1025, exists: true}
+	g := Guard{Input: f}
+	now := time.Now()
+	capture(&g, now)
+	f.ignored = 1
+	g.Observe(gameWindow, game.MouseReleased, now.Add(100*time.Millisecond))
+	capture(&g, now.Add(125*time.Millisecond))
+	g.Observe(gameWindow, game.MouseReleased, now.Add(200*time.Millisecond))
+	if f.mode != 1025 || f.opens != 1 {
+		t.Fatalf("re-snapshotted forced mode: %+v", f)
+	}
+}
+
+func TestRestoreModeAfterDelayedLayoutSwitch(t *testing.T) {
+	f := &fakeInput{layout: pinyin, mode: 1025, exists: true, local: true}
+	g := Guard{Input: f, UseLocalLayout: true}
+	now := time.Now()
+	capture(&g, now)
+	g.Observe(gameWindow, game.MouseCaptured, now.Add(50*time.Millisecond))
+	f.delay = true
+	f.mode = 0
+	g.Observe(gameWindow, game.MouseReleased, now.Add(100*time.Millisecond))
+	if f.pendingLayout != pinyin || f.writes != 0 {
+		t.Fatal("wrote IME state before profile was active")
+	}
+	f.layout = f.pendingLayout
+	g.Observe(gameWindow, game.MouseReleased, now.Add(150*time.Millisecond))
+	if f.mode != 1025 || f.changes != 2 {
+		t.Fatalf("profile's previous mode not restored: %+v", f)
+	}
+}
+
+func TestInventoryPausesGuardAndBlurRestores(t *testing.T) {
+	f := &fakeInput{layout: pinyin, mode: 1025, exists: true}
+	g := Guard{Input: f}
+	now := time.Now()
+	capture(&g, now)
+	g.Observe(gameWindow, game.MouseInventory, now.Add(time.Second))
+	if f.mode != 0 || f.opens != 0 || g.ReadyProfile() != 0 {
+		t.Fatal("inventory should leave direct mode intact without gating input")
+	}
+	capture(&g, now.Add(2*time.Second))
+	g.Observe(gameWindow, game.MouseInventory, now.Add(3*time.Second))
+	g.Observe(game.Window{}, game.MouseUnknown, now.Add(4*time.Second))
+	if f.mode != 1025 || f.opens != 1 || f.closes != 1 {
+		t.Fatalf("lost original mode across inventory: %+v", f)
+	}
+}
+
+func TestShiftRecheckInvalidatesStaleReadiness(t *testing.T) {
+	f := &fakeInput{layout: pinyin, exists: true}
+	g := Guard{Input: f}
+	now := time.Now()
+	capture(&g, now)
+	if g.ReadyProfile() != pinyin {
+		t.Fatal("expected ready")
+	}
+	f.mode = 1025
+	g.Recheck()
+	g.Observe(gameWindow, game.MouseCaptured, now.Add(50*time.Millisecond))
+	if g.ReadyProfile() != 0 || f.mode != 0 {
+		t.Fatal("did not promptly resuspend IME")
+	}
+	g.Observe(gameWindow, game.MouseCaptured, now.Add(75*time.Millisecond))
+	if g.ReadyProfile() != pinyin {
+		t.Fatal("readback did not reopen gate")
+	}
+	f.modeFailures = 1
+	g.Observe(gameWindow, game.MouseCaptured, now.Add(time.Second))
+	if g.ReadyProfile() != 0 {
+		t.Fatal("reported ready after query failed")
+	}
+}
+
+func TestDoNotReuseStaleOrForeignMenuSnapshots(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		f := &fakeInput{layout: pinyin, mode: 1025, exists: true}
+		g := Guard{Input: f}
+		now := time.Now()
+		w := gameWindow
+		gap := time.Second
+		if other {
+			w.PID++
+			gap = 25 * time.Millisecond
+		}
+		g.Observe(w, game.MouseReleased, now)
+		f.mode = 0
+		capture(&g, now.Add(gap))
+		g.Observe(gameWindow, game.MouseReleased, now.Add(2*time.Second))
+		if f.mode != 0 || f.writes != 0 {
+			t.Fatal("restored a stale or unrelated snapshot")
+		}
 	}
 }

@@ -1,6 +1,8 @@
 {
   "ime": true,
   "useLocalLayout": true,
+  "sdlShiftFix": true,
+  "inventoryKey": 0,
   "blocked": [
     { "virtualKey": 190, "modifiers": ["Win"] }
   ]

@@ -6,7 +6,21 @@ const (
 	MouseUnknown MouseMode = iota
 	MouseReleased
 	MouseCaptured
+	MouseInventory
 )
+
+func (m MouseMode) String() string {
+	switch m {
+	case MouseReleased:
+		return "released"
+	case MouseCaptured:
+		return "captured"
+	case MouseInventory:
+		return "inventory (inferred)"
+	default:
+		return "unknown"
+	}
+}
 
 const (
 	cursorShowing    = 0x01

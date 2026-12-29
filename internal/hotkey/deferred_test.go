@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"minecraft-input-guard/internal/config"
 	"minecraft-input-guard/internal/game"
 )
 
@@ -69,5 +70,47 @@ func TestReleaseArrivingBeforeReplayAcknowledgement(t *testing.T) {
 	}
 	if late, ok := d.ReplayDown(down.Key, true); !ok || late != up {
 		t.Fatalf("late release was not scheduled: %+v %t", late, ok)
+	}
+}
+
+func TestModifierArrivingDuringReplay(t *testing.T) {
+	var d Deferred
+	d.SetTarget(game.Window{Handle: 1})
+	d.Event(KeyEvent{Key: 'W'}, true)
+	d.Event(KeyEvent{Key: 'S'}, true)
+	d.Event(KeyEvent{Key: 'S', Up: true}, true)
+	d.Event(KeyEvent{Key: 'X'}, true)
+	d.Flush(func(_ game.Window, events []KeyEvent) int { return len(events) })
+	if !d.CanReplay('W', config.Shift) || d.CanReplay('S', config.Shift) || d.CanReplay('X', config.Shift) {
+		t.Fatal("Shift should preserve held movement only")
+	}
+	if d.CanReplay('W', config.Ctrl|config.Shift) || d.CanReplay('W', config.Win) || !d.CanReplay('S', 0) {
+		t.Fatal("modifier filtering failed")
+	}
+	d.Event(KeyEvent{Key: 'W', Up: true}, false)
+	if d.CanReplay('W', config.Shift) {
+		t.Fatal("physical key released before replay")
+	}
+}
+
+func TestShiftMovementNeverWaitsForIME(t *testing.T) {
+	var d Deferred
+	d.SetTarget(game.Window{Handle: 1})
+	for _, key := range []uint16{'W', 'A', 'S', 'D', Space} {
+		e := KeyEvent{Key: key}
+		if d.Event(e, d.ShouldDelay(false, config.Shift)) {
+			t.Errorf("delayed Shift+%d", key)
+		}
+		e.Up = true
+		if d.Event(e, d.ShouldDelay(false, 0)) {
+			t.Errorf("intercepted release of %d after Shift up", key)
+		}
+	}
+	if !d.ShouldDelay(false, 0) || d.Pending() {
+		t.Fatal("unexpected state after movement")
+	}
+	d.Event(KeyEvent{Key: 'X'}, true)
+	if !d.ShouldDelay(true, 0) || d.ShouldDelay(true, config.Shift) {
+		t.Fatal("shifted movement waited behind plain keys")
 	}
 }
